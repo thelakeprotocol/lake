@@ -48,7 +48,7 @@ export class LakeOAuth implements OAuthServerProvider {
   /** Sign-in pages waiting for their tap: what the AI app asked for, until the person says yes. */
   private asks = new Map<string, { client: OAuthClientInformationFull; params: AuthorizationParams; exp: number }>();
 
-  constructor(private o: { dir: string; base: string; title?: string; /** This connector's address: a token is only for it (RFC 8707). */ resource: string; /** Most principals kept at once. */ max?: number; /** This Lake makes a house for a newcomer from the sign-in page (its hosted houses answer POST /t/new). */ makeHouses?: boolean }) {
+  constructor(private o: { dir: string; base: string; title?: string; /** This connector's address: a token is only for it (RFC 8707). */ resource: string; /** Most principals kept at once. */ max?: number; /** This Lake makes a house for a newcomer from the sign-in page (its hosted houses answer POST /t/new). */ makeHouses?: boolean; /** A Lake that only hosts an event: the sign-in page is one Connect button, with no houses. */ simple?: boolean }) {
     mkdirSync(o.dir, { recursive: true });
     this.clients = store(join(o.dir, 'clients.json'), {});
     this.tokens = store(join(o.dir, 'tokens.json'), {});
@@ -100,6 +100,7 @@ export class LakeOAuth implements OAuthServerProvider {
     for (const [k, x] of this.asks) if (x.exp < Date.now()) this.asks.delete(k);
     const app = esc(client.client_name ?? 'An AI app'), back = esc(new URL(params.redirectUri).host), nonce = token();
     res.set({ 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', 'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; form-action 'self' https: http://localhost:*` });
+    if (this.o.simple) { res.type('html').send(this.simplePage(app, back, ask)); return; }
     res.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect to the Lake</title><style>
 body{margin:0;background:#070B12;color:#E8EEF4;font:16px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}main{max-width:440px;margin:0 auto;padding:36px 20px}
 h1{font-size:26px;line-height:1.2;margin:0 0 10px}p{color:#93A3B6;margin:0 0 16px}.card{background:#0E1622;border:1px solid #1E2A3B;border-radius:14px;padding:16px;margin:18px 0}
@@ -116,6 +117,19 @@ ${this.o.makeHouses ? `<section class="card"><h2>New here?</h2><p>A house of you
 <form method="post" action="${esc(this.o.base)}/oauth/approve"><input type="hidden" name="ask" value="${ask}"><button class="plain" type="submit">Connect without a house</button></form></section>
 <p class="small">The sandbox: play money and synthetic data. An agent nobody uses for 30 days is forgotten. Disconnect any time in ${app}'s settings.</p>
 </main><script nonce="${nonce}">try{var h=JSON.parse(localStorage.getItem('lake-houses')||'[]');if(h.length)document.getElementById('h').value=h[h.length-1]}catch(e){}</script></body></html>`);
+  }
+
+  /** The one-button sign-in page, for a Lake that only hosts an event. */
+  private simplePage(app: string, back: string, ask: string): string {
+    const title = esc(this.o.title ?? 'the Lake');
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect to ${title}</title><style>
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0B1430;color:#F4F1E8;font:17px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}main{max-width:400px;padding:32px 22px;text-align:center}
+h1{font-size:28px;line-height:1.2;margin:0 0 12px}p{color:#B5BCD6;margin:0 0 26px}button{width:100%;padding:16px;border:0;border-radius:999px;background:#FFD45C;color:#1A1405;font:700 18px system-ui;cursor:pointer}.small{font-size:14px;color:#7F88A8;margin:18px 0 0}</style></head><body><main>
+<h1>Connect ${app} to ${title}</h1>
+<p>Your AI gets a player of its own here, and then takes you back to <b>${back}</b>.</p>
+<form method="post" action="${esc(this.o.base)}/oauth/approve"><input type="hidden" name="ask" value="${ask}"><button type="submit">Connect</button></form>
+<p class="small">No account and no personal details. Disconnect any time in ${app}'s settings.</p>
+</main></body></html>`;
   }
 
   /** What a sign-in page asked for, for the house step: the app's name and where it sends you back. */

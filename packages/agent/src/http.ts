@@ -48,6 +48,10 @@ export function lakeMcpHttpApp(o: Omit<LakeAgentOptions, 'name' | 'domain' | 'po
   operatorToken?: string;
   /** The Lake's welcome for every AI that connects (an event it hosts, who to talk to): first words and overview. */
   welcome?: string;
+  /** The sign-in page names this Lake (default "the Lake sandbox"). */
+  signInTitle?: string;
+  /** The sign-in page is one Connect button, with no houses (a Lake that only hosts an event). */
+  simpleSignIn?: boolean;
   /** Where signed-in agents are kept: turns sign-in on (and requires it). */
   data?: string;
   /** A secret that encrypts the agents' keys at rest, so a copy of the folder alone gives none away. */
@@ -182,7 +186,7 @@ ul{list-style:none;padding:0;margin:0}li{background:var(--card);border:1px solid
   // ---- Sign-in (OAuth 2.1 for MCP): only with a data folder ----
   // Where this Lake makes a house for a newcomer (its hosted houses' POST /t/new), if it does (the day-1 plan, round 88).
   const makeHousesAt = process.env.LAKE_MAKE_HOUSES_URL?.replace(/\/$/, '');
-  const auth = o.data ? new LakeOAuth({ dir: join(o.data, 'auth'), base: resource, resource, title: 'the Lake sandbox', makeHouses: !!makeHousesAt }) : undefined;
+  const auth = o.data ? new LakeOAuth({ dir: join(o.data, 'auth'), base: resource, resource, title: o.signInTitle ?? 'the Lake sandbox', makeHouses: !!makeHousesAt && !o.simpleSignIn, simple: !!o.simpleSignIn }) : undefined;
   // An AI app signing in as itself (Claude, ChatGPT…), not a script's anonymous token or a sign-in check: its person is
   // likely someone new, and whoever runs this Lake asked to hear it (LAKE_OPERATOR_HOUSE).
   const tellOperator = operatorNotes({ house: process.env.LAKE_OPERATOR_HOUSE, dataDir: o.data, publicUrl: resource, log: o.log });

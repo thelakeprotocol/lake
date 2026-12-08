@@ -28,6 +28,8 @@ if (process.argv[2] === 'mcp' && process.argv.includes('--http')) {
     operatorToken: env.LAKE_MCP_OPERATOR_TOKEN || undefined,
     // The Lake's welcome for every AI that connects (an event it hosts, who to talk to), in its first words and overview.
     welcome: env.LAKE_MCP_WELCOME || undefined,
+    signInTitle: env.LAKE_MCP_SIGNIN_TITLE || undefined,
+    simpleSignIn: env.LAKE_MCP_SIGNIN === 'simple',
     log: (m) => console.log(m),
   });
   const { keepAliveBehindProxy } = await import('@thelakeprotocol/core');
