@@ -930,9 +930,9 @@ describe('the owner', () => {
     }
   });
 
-  it('the operator removes an agent: its conversation closes, it leaves the Lake, and it is refused from then on; the agent cap is a setting (8 Dec)', async () => {
+  it('the operator removes an agent: its conversation closes, it leaves the Lake, and it is refused from then on; the agent cap is a setting; the Lake\'s welcome comes first (8 Dec)', async () => {
     const port = String(await freePort()), url = `http://localhost:${port}/mcp`;
-    await start(['packages/agent/dist/cli.js', 'mcp', '--http', port], /Lake MCP over HTTP/, { LAKE_NODE_URL: node, LAKE_MCP_DATA: join(dir, 'mcp-operator'), LAKE_MCP_OPERATOR_TOKEN: 'op-secret-for-the-test', LAKE_MCP_MAX_AGENTS: '2' });
+    await start(['packages/agent/dist/cli.js', 'mcp', '--http', port], /Lake MCP over HTTP/, { LAKE_NODE_URL: node, LAKE_MCP_DATA: join(dir, 'mcp-operator'), LAKE_MCP_OPERATOR_TOKEN: 'op-secret-for-the-test', LAKE_MCP_MAX_AGENTS: '2', LAKE_MCP_WELCOME: 'This Lake hosts a test event: say HELLO to its host.' });
     const chat = async () => {
       const tok = await (await fetch(`${url}/oauth/anonymous`, { method: 'POST' })).json();
       const c = new Client({ name: 'operator-test', version: '0' });
@@ -942,6 +942,8 @@ describe('the owner', () => {
     };
     const [a, b] = [await chat(), await chat()];
     try {
+      // The Lake's own welcome is the first thing in the overview.
+      expect((await a.call('lake_overview')).this_lake).toBe('This Lake hosts a test event: say HELLO to its host.');
       // A third agent at once is refused: the cap is 2 here.
       await expect(chat()).rejects.toThrow(/full/);
       const remove = (agent: string, bearer: string) => fetch(`${url}/operator/remove`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${bearer}` }, body: JSON.stringify({ agent, reason: 'voted out in game 3' }) });

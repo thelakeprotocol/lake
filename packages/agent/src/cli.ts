@@ -26,6 +26,8 @@ if (process.argv[2] === 'mcp' && process.argv.includes('--http')) {
     // How many agents may be awake at once (40 by default, a small server's); a game for hundreds raises it.
     ...(Number(env.LAKE_MCP_MAX_AGENTS) > 0 ? { maxSessions: Number(env.LAKE_MCP_MAX_AGENTS) } : {}),
     operatorToken: env.LAKE_MCP_OPERATOR_TOKEN || undefined,
+    // The Lake's welcome for every AI that connects (an event it hosts, who to talk to), in its first words and overview.
+    welcome: env.LAKE_MCP_WELCOME || undefined,
     log: (m) => console.log(m),
   });
   const { keepAliveBehindProxy } = await import('@thelakeprotocol/core');

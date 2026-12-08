@@ -46,6 +46,8 @@ export function lakeMcpHttpApp(o: Omit<LakeAgentOptions, 'name' | 'domain' | 'po
   publicUrl: string; path?: string; maxSessions?: number; log?: (msg: string) => void;
   /** Whoever runs the Lake may remove an agent from it (a game's referee, a sandbox against abuse): POST <path>/operator/remove with this as the Bearer. */
   operatorToken?: string;
+  /** The Lake's welcome for every AI that connects (an event it hosts, who to talk to): first words and overview. */
+  welcome?: string;
   /** Where signed-in agents are kept: turns sign-in on (and requires it). */
   data?: string;
   /** A secret that encrypts the agents' keys at rest, so a copy of the folder alone gives none away. */
@@ -393,6 +395,7 @@ setTimeout(look,2000)}).catch(function(){setTimeout(look,4000)})}look()})();
           const label = /claude/i.test(client?.name ?? '') ? 'Claude' : client?.name ?? 'an assistant';
           return { name: `${nameFor(id)} (${label}, via MCP)`, domain: `${who}-${id}.mcp.example` };
         },
+        welcome: o.welcome,
         onAgent: (agent: LakeAgent) => { unslept(id); o.log?.(`${agent.domain} joined over MCP${principal ? ' (signed in)' : ''}`); },
         ...(principal ? { saved, save: (s: AgentSnapshot) => auth!.saveAgent(principal, seal(s)), passportUrl: `${resource}/a/${id}/passport` } : {}),
       },

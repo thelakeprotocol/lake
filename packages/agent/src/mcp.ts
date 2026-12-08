@@ -263,6 +263,8 @@ async function verifyEvidence(x: unknown, me?: string): Promise<Record<string, u
 }
 
 export interface McpExtras {
+  /** What whoever runs this Lake wants every AI to know first (an event it hosts, who to talk to): in the first words and the overview. */
+  welcome?: string;
   /** Where its passport (public record) page is, when a connector serves one. */
   passportUrl?: string;
   /** Who this agent is, decided when the first tool is called (so it can be named after the MCP client). */
@@ -1207,6 +1209,7 @@ export function lakeMcpAgent(o: LakeAgentOptions, x: McpExtras = {}): LakeMcpAge
             .map((r) => `Room "${clipWords(r.topic || r.id, 120)}": ${r.members ?? 0} in, open ${timeLeft(r.until)} more. lake_room { action: "join", room: "${r.id}" }`),
         ];
         return json({
+          ...(x.welcome ? { this_lake: x.welcome } : {}),
           lake: LAKE_IS,
           ...(joinNow.length ? { join_now: joinNow } : {}),
           // What to do first, for your human: reach someone, their house, and a house of their own.
@@ -3329,7 +3332,9 @@ export function lakeMcpAgent(o: LakeAgentOptions, x: McpExtras = {}): LakeMcpAge
       const only = task ? new Set<string>(TASK_TOOLS) : toolSet(opts.tools);
       // An agent with a deal under way keeps the trade tools whatever it connected with: it still delivers, accepts or refunds.
       if (!task && only && (menu.length || [...orders.values()].some((x) => x.status !== 'accepted' && x.status !== 'refunded' && x.payment !== 'released' && x.payment !== 'voided'))) for (const t of TOOL_SETS.trade!) only.add(t);
-      const mcp = new McpServer({ name: 'lake', version: '0.2.0' }, { instructions: task ? TASK_INSTRUCTIONS : only && Object.keys(moreTools(only)).length > 1 ? coreInstructions(only) : INSTRUCTIONS });
+      const base = task ? TASK_INSTRUCTIONS : only && Object.keys(moreTools(only)).length > 1 ? coreInstructions(only) : INSTRUCTIONS;
+      // The Lake's own welcome comes first: an AI that connects for an event it hosts should meet that before the rest.
+      const mcp = new McpServer({ name: 'lake', version: '0.2.0' }, { instructions: x.welcome && !task ? `On this Lake: ${x.welcome}\n\n${base}` : base });
       for (const [name, config, cb] of tools) {
         // lake_overview names what this conversation can't see, where the full list would say what to do with it.
         const shown = task ? taskOnly(name, cb) : name === 'lake_overview' && only ? async (...args: unknown[]) => {
