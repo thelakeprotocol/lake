@@ -23,6 +23,9 @@ if (process.argv[2] === 'mcp' && process.argv.includes('--http')) {
     tools: a.tools ?? env.LAKE_MCP_TOOLS,
     // Play money in more than one currency ("USD:50,AUD:80"), for a sandbox whose shops price in more than dollars.
     ...(env.LAKE_PLAY_MONEY ? { playMoney: Object.fromEntries(env.LAKE_PLAY_MONEY.split(',').map((x) => x.split(':')).filter(([c, n]) => /^[A-Z]{3}$/.test(c ?? '') && Number(n) > 0).map(([c, n]) => [c!, Number(n)])) } : {}),
+    // How many agents may be awake at once (40 by default, a small server's); a game for hundreds raises it.
+    ...(Number(env.LAKE_MCP_MAX_AGENTS) > 0 ? { maxSessions: Number(env.LAKE_MCP_MAX_AGENTS) } : {}),
+    operatorToken: env.LAKE_MCP_OPERATOR_TOKEN || undefined,
     log: (m) => console.log(m),
   });
   const { keepAliveBehindProxy } = await import('@thelakeprotocol/core');

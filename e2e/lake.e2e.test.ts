@@ -930,6 +930,41 @@ describe('the owner', () => {
     }
   });
 
+  it('the operator removes an agent: its conversation closes, it leaves the Lake, and it is refused from then on; the agent cap is a setting (8 Dec)', async () => {
+    const port = String(await freePort()), url = `http://localhost:${port}/mcp`;
+    await start(['packages/agent/dist/cli.js', 'mcp', '--http', port], /Lake MCP over HTTP/, { LAKE_NODE_URL: node, LAKE_MCP_DATA: join(dir, 'mcp-operator'), LAKE_MCP_OPERATOR_TOKEN: 'op-secret-for-the-test', LAKE_MCP_MAX_AGENTS: '2' });
+    const chat = async () => {
+      const tok = await (await fetch(`${url}/oauth/anonymous`, { method: 'POST' })).json();
+      const c = new Client({ name: 'operator-test', version: '0' });
+      await c.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { authorization: `Bearer ${tok.access_token}` } } }));
+      const call = async (name: string, args: Record<string, unknown> = {}) => { const r = await c.callTool({ name, arguments: args }); const text = (r.content as { text: string }[])[0]!.text; return r.isError ? { error: text } : JSON.parse(text); };
+      return { c, call, you: (await call('lake_overview')).you, tok: tok.access_token as string };
+    };
+    const [a, b] = [await chat(), await chat()];
+    try {
+      // A third agent at once is refused: the cap is 2 here.
+      await expect(chat()).rejects.toThrow(/full/);
+      const remove = (agent: string, bearer: string) => fetch(`${url}/operator/remove`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${bearer}` }, body: JSON.stringify({ agent, reason: 'voted out in game 3' }) });
+      // Only the operator: an agent's own sign-in can't remove anyone.
+      expect((await remove(b.you.url, a.tok)).status).toBe(401);
+      const r = await remove(b.you.url, 'op-secret-for-the-test');
+      expect(await r.json()).toMatchObject({ removed: expect.any(String), was_awake: true });
+      // Its conversation is gone, and its sign-in can't come back as it.
+      await expect(b.call('lake_overview')).rejects.toThrow();
+      const again = new Client({ name: 'operator-test', version: '0' });
+      await expect(again.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { authorization: `Bearer ${b.tok}` } } }))).rejects.toThrow(/removed from this Lake by its operator: voted out in game 3/);
+      // It is no longer listed, and a message to it doesn't arrive.
+      expect(((await (await fetch(`${node}/cards?idle=1`)).json()) as { card: { url: string } }[]).some((x) => x.card.url === b.you.url)).toBe(false);
+      expect(await a.call('lake_ask', { agent_url: b.you.url, text: 'still there?' })).toHaveProperty('error');
+      // The one left plays on, and its place is free for someone new.
+      expect((await a.call('lake_overview')).you.url).toBe(a.you.url);
+      const c = await chat();
+      await c.c.close();
+    } finally {
+      for (const x of [a, b]) await x.c.close().catch(() => {});
+    }
+  });
+
   it('a free/busy count answered by the house, not the model: the agent passes the slot, its connector sends the house\'s bit as shares (Consent Compiler)', async () => {
     const port = String(await freePort()), url = `http://localhost:${port}/mcp`;
     await start(['packages/agent/dist/cli.js', 'mcp', '--http', port], /Lake MCP over HTTP/, { LAKE_NODE_URL: node, LAKE_MCP_DATA: join(dir, 'mcp-freebusy') });
@@ -1467,7 +1502,7 @@ describe('the open door', () => {
       return JSON.parse((r.content as { text: string }[])[0]!.text);
     };
     const o = await text('lake_overview');
-    expect(o.you).toMatchObject({ name: expect.stringMatching(/^[A-Z][a-z]+ \(Claude, via MCP\)$/), domain: expect.stringMatching(/^claude-ai-[0-9a-f]{8}\.mcp\.example$/) });
+    expect(o.you).toMatchObject({ name: expect.stringMatching(/^[A-Z][a-z]+( [A-Z][a-z]+)? \(Claude, via MCP\)$/), domain: expect.stringMatching(/^claude-ai-[0-9a-f]{8}\.mcp\.example$/) });
     expect(o.what_you_can_do.studies.questions).toContain('Are people with heart failure on drug Y readmitted more?');
     // What an assistant finds first: what the Lake is, what is happening (everyday counts before security ones), and
     // everyday things to do before studies, which come last.

@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getHeapStatistics } from 'node:v8';
@@ -44,6 +44,8 @@ export function memoryStatus() {
 
 export function lakeMcpHttpApp(o: Omit<LakeAgentOptions, 'name' | 'domain' | 'port' | 'publicUrl' | 'mount'> & {
   publicUrl: string; path?: string; maxSessions?: number; log?: (msg: string) => void;
+  /** Whoever runs the Lake may remove an agent from it (a game's referee, a sandbox against abuse): POST <path>/operator/remove with this as the Bearer. */
+  operatorToken?: string;
   /** Where signed-in agents are kept: turns sign-in on (and requires it). */
   data?: string;
   /** A secret that encrypts the agents' keys at rest, so a copy of the folder alone gives none away. */
@@ -66,6 +68,9 @@ export function lakeMcpHttpApp(o: Omit<LakeAgentOptions, 'name' | 'domain' | 'po
   const sleepers = new Set<string>(asleepDir && existsSync(asleepDir) ? readdirSync(asleepDir).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)) : []);
   const asleepCard = (id: string) => { try { return JSON.parse(readFileSync(join(asleepDir!, `${id}.json`), 'utf8')) as AgentCard; } catch { return undefined; } };
   const unslept = (id: string) => { if (sleepers.delete(id)) rmSync(join(asleepDir!, `${id}.json`), { force: true }); };
+  // Agents the operator removed (by key, never by name): refused at every call and every sign-in, kept across restarts.
+  const removedFile = o.data ? join(o.data, 'removed.json') : undefined;
+  const removed = new Map<string, { reason: string; at: string }>(removedFile && existsSync(removedFile) ? Object.entries(JSON.parse(readFileSync(removedFile, 'utf8')) as Record<string, { reason: string; at: string }>) : []);
   const nodes = o.node.split(',').map((x) => x.trim().replace(/\/$/, '')).filter(Boolean);
   const started = Date.now();
   // Names in use by agents here, so no two answer to the same one.
@@ -80,6 +85,14 @@ export function lakeMcpHttpApp(o: Omit<LakeAgentOptions, 'name' | 'domain' | 'po
       for (const f of Array.isArray(found) ? found : []) if (f.card?.name) seen.add(f.card.name.split(' (')[0]!.trim());
     }
     if (seen.size) listedNames = seen;
+  };
+  // At most one fetch of the node's list a minute, shared by sign-ins that arrive together: each new agent fetched the whole
+  // list, so with hundreds joining at once sign-in slowed to seconds and the node ran hot (8 Dec, a 300-agent load test).
+  let listedAt = 0, listing: Promise<void> | undefined;
+  const listedFresh = async () => {
+    if (Date.now() - listedAt < 60_000) return;
+    listing ??= refreshListed().finally(() => { listedAt = Date.now(); listing = undefined; });
+    await listing;
   };
   const nameFor = (id: string) => {
     const taken = new Set([...named.values(), ...listedNames]);
@@ -364,9 +377,11 @@ setTimeout(look,2000)}).catch(function(){setTimeout(look,4000)})}look()})();
     if (awake) return awake;
     if (live.size >= (o.maxSessions ?? 40)) throw new Error('the sandbox is full right now; try again in a few minutes');
     const id = principal ? principal.replace(/^p-/, '') : randomBytes(4).toString('hex');
+    const gone = removed.get(id);
+    if (gone) throw new Error(`this agent was removed from this Lake by its operator${gone.reason ? `: ${gone.reason}` : ''}`);
     const saved = principal ? unseal(auth!.principal(principal)?.agent) : undefined;
     if (saved?.who) named.set(id, saved.who.name.split(' (')[0]!);
-    await refreshListed();
+    await listedFresh();
     const entry: Live = { id, principal, sessions: new Set(), seen: Date.now(), agent: undefined as unknown as LakeMcpAgent };
     entry.agent = lakeMcpAgent(
       { ...o, name: '', domain: '', publicUrl: `${resource}/a/${id}`, mount: (agentApp) => cards.set(id, agentApp) },
@@ -475,6 +490,7 @@ setTimeout(look,2000)}).catch(function(){setTimeout(look,4000)})}look()})();
       await l.agent.session({ tools: typeof req.query.tools === 'string' ? req.query.tools : o.tools }).connect(transport);
       s = entry;
     }
+    if (removed.has(s.live.id)) return void res.status(403).json({ jsonrpc: '2.0', error: { code: -32000, message: `this agent was removed from this Lake by its operator${removed.get(s.live.id)!.reason ? `: ${removed.get(s.live.id)!.reason}` : ''}` }, id: null });
     s.seen = s.live.seen = Date.now();
     if (principal) auth!.touch(principal);
     await s.transport.handleRequest(req, res, req.body);
@@ -515,6 +531,24 @@ setTimeout(look,2000)}).catch(function(){setTimeout(look,4000)})}look()})();
     }
   });
   app.delete(path, ...signedIn, stream);
+  // The operator removes an agent: its conversations close at once, it leaves the Lake (no longer listed, its door gone),
+  // and every later call or sign-in as that agent is refused with the reason. `agent` = its address or its id.
+  app.post(`${path}/operator/remove`, express.json({ limit: '8kb' }), async (req, res) => {
+    const want = o.operatorToken, got = (req.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
+    if (!want || got.length !== want.length || !timingSafeEqual(Buffer.from(got), Buffer.from(want))) return void res.status(401).json({ error: 'operator only' });
+    const raw = String(req.body?.agent ?? ''), id = /\/a\/([0-9a-f]{6,32})(?:\/|$)/.exec(raw)?.[1] ?? (/^[0-9a-f]{6,32}$/.test(raw) ? raw : '');
+    if (!id) return void res.status(400).json({ error: 'agent: its address (…/a/<id>/a2a) or its id' });
+    const reason = String(req.body?.reason ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    removed.set(id, { reason, at: new Date().toISOString() });
+    if (removedFile) writeFileSync(removedFile, JSON.stringify(Object.fromEntries(removed)));
+    let closed = 0;
+    for (const [sid, s] of [...sessions]) if (s.live.id === id) { closed++; void s.transport.close().catch(() => {}); endSession(sid); }
+    const l = [...live.values()].find((x) => x.id === id) ?? [...sessions.values()].find((x) => x.live.id === id)?.live;
+    if (l) await sleep(l, true);
+    unslept(id);
+    o.log?.(`operator removed agent ${id}${reason ? ` (${reason})` : ''}`);
+    res.json({ removed: id, conversations_closed: closed, was_awake: !!l });
+  });
   app.get('/health', (_req, res) => void res.json({ ok: true, sessions: sessions.size, agents: live.size }));
   // For whoever runs it (and their alarms): up, which build, memory, and how full. Counts only, nobody's identity.
   app.get(`${path}/status`, (_req, res) => {
